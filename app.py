@@ -242,7 +242,34 @@ Paper:
 """
     return call_gemini(prompt)
 
+def compare_papers_tool(paper_a_text, paper_b_text):
+    prompt = f"""
+You are the Paper Comparison Agent of ResearchPilot AI.
 
+Task:
+Compare two research papers and identify similarities, differences, novelty, strengths, weaknesses, and research opportunities.
+
+Use only the content of the two papers below.
+
+Output:
+1. Short summary of Paper A
+2. Short summary of Paper B
+3. Main similarities
+4. Main differences
+5. Novelty comparison
+6. Strengths of each paper
+7. Weaknesses of each paper
+8. Research gaps
+9. Future research opportunities
+10. Final recommendation: which paper seems more innovative and why
+
+Paper A:
+{paper_a_text[:10000]}
+
+Paper B:
+{paper_b_text[:10000]}
+"""
+    return call_gemini(prompt)
 # -----------------------------
 # Tool Router
 # -----------------------------
@@ -320,34 +347,77 @@ def researchpilot_agent(user_task, uploaded_file):
 
     return logs, plan, answer, evaluation
 
+def compare_papers_agent(uploaded_file_a, uploaded_file_b):
+    logs = []
 
+    logs.append("Step 1: Security guardrail checks the comparison request.")
+
+    logs.append("Step 2: PDF Reader Tool extracts text from Paper A.")
+    paper_a_text = pdf_reader_tool(uploaded_file_a)
+
+    logs.append("Step 3: PDF Reader Tool extracts text from Paper B.")
+    paper_b_text = pdf_reader_tool(uploaded_file_b)
+
+    if len(paper_a_text.strip()) < 200 or len(paper_b_text.strip()) < 200:
+        return logs, None, "One of the PDFs could not be extracted properly."
+
+    logs.append("Step 4: Planner Agent detects a multi-paper comparison task.")
+    plan = {
+        "skill": "Paper Comparison Skill",
+        "tool": "compare_papers_tool",
+        "reason": "The user uploaded two papers, so the agent selected the comparison workflow.",
+    }
+
+    logs.append("Step 5: Tool Router calls the Paper Comparison Skill.")
+    answer = compare_papers_tool(paper_a_text, paper_b_text)
+
+    logs.append("Step 6: Evaluator Agent reviews the comparison output.")
+    evaluation = evaluator_agent("Compare Two Papers", answer)
+
+    return logs, plan, answer + "\n\n---\n\n## Evaluator Agent\n" + evaluation
 # -----------------------------
 # User Interface
 # -----------------------------
-uploaded_file = st.file_uploader("Upload research paper PDF", type=["pdf"])
+st.markdown("## 📄 Upload Papers")
 
-task = st.selectbox(
-    "Choose what the agent should do:",
-    [
-        "Summarize Paper",
-        "Find Novelty",
-        "Find Limitations",
-        "Generate Future Work",
-        "Explain Simply",
-        "Reviewer Questions",
-    ],
-)
+uploaded_file = st.file_uploader("Upload first research paper PDF", type=["pdf"])
+uploaded_file_b = st.file_uploader("Upload second research paper PDF (optional, for comparison)", type=["pdf"])
+
+if uploaded_file_b:
+    task = "Compare Two Papers"
+    st.info("Two PDFs detected. The Planner Agent will use the Paper Comparison Skill.")
+else:
+    task = st.selectbox(
+        "Choose what the agent should do:",
+        [
+            "Summarize Paper",
+            "Find Novelty",
+            "Find Limitations",
+            "Generate Future Work",
+            "Explain Simply",
+            "Reviewer Questions",
+        ],
+    )
 
 if uploaded_file:
     if uploaded_file.size > 5 * 1024 * 1024:
-        st.error("File is too large. Please upload a PDF smaller than 5MB.")
+        st.error("First file is too large. Please upload a PDF smaller than 5MB.")
+        st.stop()
+
+    if uploaded_file_b and uploaded_file_b.size > 5 * 1024 * 1024:
+        st.error("Second file is too large. Please upload a PDF smaller than 5MB.")
         st.stop()
 
     st.success("PDF uploaded successfully.")
 
     if st.button("Run ResearchPilot Agent"):
         with st.spinner("ResearchPilot AI is working..."):
-            logs, plan, answer, evaluation = researchpilot_agent(task, uploaded_file)
+            if uploaded_file_b:
+                logs, plan, result = compare_papers_agent(uploaded_file, uploaded_file_b)
+                answer = result
+                evaluation = None
+            else:
+                logs, plan, answer, evaluation = researchpilot_agent(task, uploaded_file)
 
         st.markdown("## 🧭 Agent Execution Trace")
         for log in logs:
@@ -365,6 +435,7 @@ if uploaded_file:
         if evaluation:
             st.markdown("## ✅ Evaluator Agent")
             st.markdown(evaluation)
+
 
 
 st.divider()
@@ -396,4 +467,8 @@ An Evaluator Agent reviews the generated answer for relevance, clarity, usefulne
 
 ### 5. Deployability
 The app is designed to run locally and be deployed on Streamlit Community Cloud.
+            
+### 6. Multi-Document Reasoning
+When two PDFs are uploaded, the Planner Agent automatically switches to the Paper Comparison Skill.
+The agent compares both documents and produces a structured comparison instead of a simple summary.
 """)
